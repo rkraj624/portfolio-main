@@ -8,7 +8,16 @@ import {
   Trash2,
   RotateCcw,
   MessageSquareText,
+  Mic,
+  MicOff,
+  Volume2,
+  VolumeX,
+  Square,
+  AudioLines,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
+import useVoiceAssistant from '../hooks/useVoiceAssistant';
 import './AIChatbot.css';
 
 const API_BASE_URL = (
@@ -110,11 +119,45 @@ export default function AIChatbot() {
   const [input, setInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [showColdStartHint, setShowColdStartHint] = useState(false);
+  const [showVoiceMenu, setShowVoiceMenu] = useState(false);
+  const [isVoiceDropdownOpen, setIsVoiceDropdownOpen] = useState(false);
 
   const messagesEndRef = useRef(null);
   const textareaRef = useRef(null);
+  const voiceDropdownRef = useRef(null);
   const abortControllerRef = useRef(null);
   const coldStartTimerRef = useRef(null);
+  const isOpenRef = useRef(isOpen);
+  const autoSpeakRef = useRef(true);
+
+  const {
+    isSttSupported,
+    isTtsSupported,
+    isListening,
+    isSpeaking,
+    speakingMessageId,
+    autoSpeak,
+    availableVoices,
+    selectedVoiceURI,
+    voiceError,
+    startListening,
+    stopListening,
+    speak,
+    previewVoice,
+    stopSpeaking,
+    stopAllVoice,
+    toggleAutoSpeak,
+    setSelectedVoiceURI,
+    clearVoiceError,
+  } = useVoiceAssistant({ lang: 'en-US' });
+
+  useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  useEffect(() => {
+    autoSpeakRef.current = autoSpeak;
+  }, [autoSpeak]);
 
   const scrollToBottom = useCallback((behavior = 'smooth') => {
     messagesEndRef.current?.scrollIntoView({ behavior, block: 'end' });
@@ -134,6 +177,30 @@ export default function AIChatbot() {
       return () => clearTimeout(focusTimer);
     }
   }, [isOpen]);
+
+  // Close voice dropdown on outside click or Escape key.
+  useEffect(() => {
+    if (!isVoiceDropdownOpen) return;
+
+    const handleOutsideClick = (event) => {
+      if (voiceDropdownRef.current && !voiceDropdownRef.current.contains(event.target)) {
+        setIsVoiceDropdownOpen(false);
+      }
+    };
+
+    const handleEsc = (event) => {
+      if (event.key === 'Escape') {
+        setIsVoiceDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isVoiceDropdownOpen]);
 
   // Cancel any in-flight stream and timers on unmount.
   useEffect(() => {
@@ -167,6 +234,12 @@ export default function AIChatbot() {
   const sendQuestion = async (rawQuestion, baseMessages = messages) => {
     const question = rawQuestion.trim();
     if (!question || isGenerating) return;
+
+    if (isListening) {
+      stopListening();
+    }
+    stopSpeaking();
+    clearVoiceError();
 
     const history = buildHistory(baseMessages);
     const userMessage = {
@@ -254,6 +327,11 @@ export default function AIChatbot() {
             : msg
         )
       );
+
+      // Speak only the completed response, and only while the chat window is open.
+      if (isTtsSupported && autoSpeakRef.current && isOpenRef.current) {
+        speak(finalText, assistantMessageId);
+      }
     } catch (err) {
       if (err?.name === 'AbortError') {
         return;
@@ -311,11 +389,51 @@ export default function AIChatbot() {
   const handleClearChat = () => {
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
+    stopAllVoice();
+    clearVoiceError();
     clearColdStartTimer();
     setIsGenerating(false);
     setInput('');
     setMessages([WELCOME_MESSAGE]);
     textareaRef.current?.focus();
+  };
+
+  const handleCloseChat = () => {
+    stopAllVoice();
+    clearVoiceError();
+    setIsVoiceDropdownOpen(false);
+    setShowVoiceMenu(false);
+    setIsOpen(false);
+  };
+
+  const activeVoice =
+    (selectedVoiceURI && availableVoices.find((v) => v.voiceURI === selectedVoiceURI)) ||
+    availableVoices[0] ||
+    null;
+
+  const activeVoiceURI = activeVoice?.voiceURI || '';
+
+  const handleMicToggle = () => {
+    if (isGenerating) return;
+    if (isListening) {
+      stopListening();
+      return;
+    }
+    startListening({
+      initialText: input,
+      onTranscriptChange: (transcript) => {
+        setInput(transcript);
+      },
+    });
+  };
+
+  const handleMessageSpeakToggle = (msg) => {
+    if (!msg?.content) return;
+    if (isSpeaking && speakingMessageId === msg.id) {
+      stopSpeaking();
+      return;
+    }
+    speak(msg.content, msg.id);
   };
 
   const hasConversation = messages.some((msg) => !msg.isWelcome);
@@ -373,6 +491,43 @@ export default function AIChatbot() {
               </div>
 
               <div className="ai-chatbot-header-actions">
+                {isTtsSupported && availableVoices.length > 0 && (
+                  <button
+                    type="button"
+                    className={`ai-chatbot-icon-btn ${
+                      showVoiceMenu ? 'ai-chatbot-icon-btn-active' : ''
+                    }`}
+                    onClick={() => {
+                      setIsVoiceDropdownOpen(false);
+                      setShowVoiceMenu((prev) => !prev);
+                    }}
+                    aria-expanded={showVoiceMenu}
+                    title="Choose assistant voice"
+                    aria-label="Choose assistant voice"
+                  >
+                    <AudioLines size={15} />
+                  </button>
+                )}
+                {isTtsSupported && (
+                  <button
+                    type="button"
+                    className={`ai-chatbot-icon-btn ${
+                      autoSpeak ? 'ai-chatbot-icon-btn-active' : ''
+                    }`}
+                    onClick={toggleAutoSpeak}
+                    aria-pressed={autoSpeak}
+                    title={
+                      autoSpeak
+                        ? 'Auto-speak replies is ON (click to disable)'
+                        : 'Auto-speak replies is OFF (click to enable)'
+                    }
+                    aria-label={
+                      autoSpeak ? 'Disable automatic voice output' : 'Enable automatic voice output'
+                    }
+                  >
+                    {autoSpeak ? <Volume2 size={15} /> : <VolumeX size={15} />}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="ai-chatbot-icon-btn"
@@ -382,12 +537,11 @@ export default function AIChatbot() {
                   aria-label="Clear chat"
                 >
                   <Trash2 size={14} />
-                  <span>Clear</span>
                 </button>
                 <button
                   type="button"
                   className="ai-chatbot-icon-btn"
-                  onClick={() => setIsOpen(false)}
+                  onClick={handleCloseChat}
                   title="Close chat"
                   aria-label="Close chat"
                 >
@@ -395,6 +549,109 @@ export default function AIChatbot() {
                 </button>
               </div>
             </header>
+
+            {/* Compact Voice Selector Dropdown */}
+            <AnimatePresence initial={false}>
+              {showVoiceMenu && isTtsSupported && availableVoices.length > 0 && (
+                <motion.div
+                  key="ai-voice-menu"
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
+                  className="ai-chatbot-voice-menu"
+                >
+                  <div className="ai-chatbot-voice-menu-row">
+                    <span className="ai-chatbot-voice-label" id="ai-voice-label">
+                      Voice
+                    </span>
+
+                    <div className="ai-chatbot-dropdown" ref={voiceDropdownRef}>
+                      <button
+                        type="button"
+                        className={`ai-chatbot-dropdown-trigger ${
+                          isVoiceDropdownOpen ? 'ai-chatbot-dropdown-trigger-open' : ''
+                        }`}
+                        aria-haspopup="listbox"
+                        aria-expanded={isVoiceDropdownOpen}
+                        aria-labelledby="ai-voice-label"
+                        onClick={() => setIsVoiceDropdownOpen((prev) => !prev)}
+                      >
+                        <span className="ai-chatbot-dropdown-trigger-text">
+                          {activeVoice ? activeVoice.name : 'Select a voice'}
+                        </span>
+                        {activeVoice?.lang && (
+                          <span className="ai-chatbot-voice-lang">{activeVoice.lang}</span>
+                        )}
+                        <ChevronDown
+                          size={14}
+                          className={`ai-chatbot-dropdown-chevron ${
+                            isVoiceDropdownOpen ? 'ai-chatbot-dropdown-chevron-open' : ''
+                          }`}
+                        />
+                      </button>
+
+                      <AnimatePresence>
+                        {isVoiceDropdownOpen && (
+                          <motion.ul
+                            role="listbox"
+                            aria-labelledby="ai-voice-label"
+                            className="ai-chatbot-dropdown-list"
+                            initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                            animate={{ opacity: 1, y: 0, scale: 1 }}
+                            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                            transition={{ duration: 0.14, ease: 'easeOut' }}
+                          >
+                            {availableVoices.slice(0, 12).map((voice) => {
+                              const isSelected = voice.voiceURI === activeVoiceURI;
+                              return (
+                                <li
+                                  key={voice.voiceURI}
+                                  role="option"
+                                  aria-selected={isSelected}
+                                >
+                                  <button
+                                    type="button"
+                                    className={`ai-chatbot-dropdown-option ${
+                                      isSelected ? 'ai-chatbot-dropdown-option-selected' : ''
+                                    }`}
+                                    onClick={() => {
+                                      setSelectedVoiceURI(voice.voiceURI);
+                                      setIsVoiceDropdownOpen(false);
+                                    }}
+                                  >
+                                    <span className="ai-chatbot-dropdown-option-name">
+                                      {voice.name}
+                                    </span>
+                                    <span className="ai-chatbot-dropdown-option-meta">
+                                      <span className="ai-chatbot-voice-lang">{voice.lang}</span>
+                                      {isSelected && (
+                                        <Check size={13} className="ai-chatbot-dropdown-check" />
+                                      )}
+                                    </span>
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </motion.ul>
+                        )}
+                      </AnimatePresence>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="ai-chatbot-voice-preview-btn"
+                      onClick={() => previewVoice(activeVoiceURI)}
+                    >
+                      Test
+                    </button>
+                  </div>
+                  <p className="ai-chatbot-voice-tip">
+                    Tip: Microsoft Edge&apos;s &ldquo;Online (Natural)&rdquo; voices sound most human. On macOS, download Enhanced/Premium voices in System Settings &rarr; Spoken Content.
+                  </p>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Message list */}
             <div className="ai-chatbot-messages" role="log" aria-live="polite">
@@ -418,47 +675,86 @@ export default function AIChatbot() {
                       </div>
                     )}
 
-                    <div
-                      className={`ai-chatbot-bubble ${
-                        isUser
-                          ? 'ai-chatbot-bubble-user'
-                          : msg.isError
-                            ? 'ai-chatbot-bubble-assistant ai-chatbot-bubble-error'
-                            : 'ai-chatbot-bubble-assistant'
-                      }`}
-                    >
-                      {isUser ? (
-                        msg.content
-                      ) : showTyping ? (
-                        <>
-                          <div className="ai-chatbot-typing" aria-label="Assistant is typing">
-                            <span className="ai-chatbot-typing-dot" />
-                            <span className="ai-chatbot-typing-dot" />
-                            <span className="ai-chatbot-typing-dot" />
-                          </div>
-                          {showColdStartHint && (
-                            <span className="ai-chatbot-cold-hint">
-                              Waking up the AI server, hang tight...
-                            </span>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <MessageContent
-                            content={msg.content}
-                            isStreaming={Boolean(msg.isStreaming)}
-                          />
-                          {msg.isError && msg.retryQuestion && (
+                    <div className="ai-chatbot-bubble-wrap">
+                      <div
+                        className={`ai-chatbot-bubble ${
+                          isUser
+                            ? 'ai-chatbot-bubble-user'
+                            : msg.isError
+                              ? 'ai-chatbot-bubble-assistant ai-chatbot-bubble-error'
+                              : 'ai-chatbot-bubble-assistant'
+                        } ${
+                          !isUser && isSpeaking && speakingMessageId === msg.id
+                            ? 'ai-chatbot-bubble-speaking'
+                            : ''
+                        }`}
+                      >
+                        {isUser ? (
+                          msg.content
+                        ) : showTyping ? (
+                          <>
+                            <div className="ai-chatbot-typing" aria-label="Assistant is typing">
+                              <span className="ai-chatbot-typing-dot" />
+                              <span className="ai-chatbot-typing-dot" />
+                              <span className="ai-chatbot-typing-dot" />
+                            </div>
+                            {showColdStartHint && (
+                              <span className="ai-chatbot-cold-hint">
+                                Waking up the AI server, hang tight...
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <MessageContent
+                              content={msg.content}
+                              isStreaming={Boolean(msg.isStreaming)}
+                            />
+                            {msg.isError && msg.retryQuestion && (
+                              <button
+                                type="button"
+                                className="ai-chatbot-retry-btn"
+                                onClick={() => handleRetry(msg.id, msg.retryQuestion)}
+                              >
+                                <RotateCcw size={12} />
+                                <span>Retry</span>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      {!isUser && !msg.isStreaming && !msg.isError && isTtsSupported && (
+                        <div className="ai-chatbot-msg-actions">
+                          {isSpeaking && speakingMessageId === msg.id ? (
                             <button
                               type="button"
-                              className="ai-chatbot-retry-btn"
-                              onClick={() => handleRetry(msg.id, msg.retryQuestion)}
+                              className="ai-chatbot-speak-btn ai-chatbot-speak-btn-active"
+                              onClick={stopSpeaking}
+                              aria-label="Stop speaking this response"
+                              title="Stop speaking"
                             >
-                              <RotateCcw size={12} />
-                              <span>Retry</span>
+                              <span className="ai-chatbot-eq" aria-hidden="true">
+                                <span />
+                                <span />
+                                <span />
+                              </span>
+                              <Square size={10} fill="currentColor" />
+                              <span>Stop</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="ai-chatbot-speak-btn"
+                              onClick={() => handleMessageSpeakToggle(msg)}
+                              aria-label="Read response aloud"
+                              title="Listen to this response"
+                            >
+                              <Volume2 size={12} />
+                              <span>Listen</span>
                             </button>
                           )}
-                        </>
+                        </div>
                       )}
                     </div>
                   </motion.div>
@@ -484,9 +780,102 @@ export default function AIChatbot() {
               <div ref={messagesEndRef} />
             </div>
 
+            {/* Voice / Processing / Error status strip */}
+            <AnimatePresence initial={false}>
+              {(isListening || isGenerating || isSpeaking) && (
+                <motion.div
+                  key="ai-state-banner"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.16 }}
+                  className={`ai-chatbot-state-banner ${
+                    isListening
+                      ? 'ai-chatbot-state-listening'
+                      : isSpeaking
+                        ? 'ai-chatbot-state-speaking'
+                        : 'ai-chatbot-state-processing'
+                  }`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <div className="ai-chatbot-state-label">
+                    {isListening ? (
+                      <>
+                        <span className="ai-chatbot-listening-dot" aria-hidden="true" />
+                        <span>Listening (English)&hellip; edit or send when ready</span>
+                      </>
+                    ) : isSpeaking ? (
+                      <>
+                        <span className="ai-chatbot-eq" aria-hidden="true">
+                          <span />
+                          <span />
+                          <span />
+                        </span>
+                        <span>Speaking response&hellip;</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="ai-chatbot-processing-dot" aria-hidden="true" />
+                        <span>Processing response&hellip;</span>
+                      </>
+                    )}
+                  </div>
+
+                  {isListening && (
+                    <button
+                      type="button"
+                      className="ai-chatbot-state-action ai-chatbot-state-action-listening"
+                      onClick={stopListening}
+                    >
+                      <Square size={10} fill="currentColor" />
+                      <span>Stop</span>
+                    </button>
+                  )}
+
+                  {isSpeaking && (
+                    <button
+                      type="button"
+                      className="ai-chatbot-state-action ai-chatbot-state-action-speaking"
+                      onClick={stopSpeaking}
+                    >
+                      <Square size={10} fill="currentColor" />
+                      <span>Stop Speaking</span>
+                    </button>
+                  )}
+                </motion.div>
+              )}
+
+              {voiceError && (
+                <motion.div
+                  key="ai-voice-error"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.16 }}
+                  className="ai-chatbot-voice-error"
+                  role="alert"
+                >
+                  <span>{voiceError}</span>
+                  <button
+                    type="button"
+                    className="ai-chatbot-voice-error-dismiss"
+                    onClick={clearVoiceError}
+                    aria-label="Dismiss voice notice"
+                  >
+                    <X size={13} />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
             {/* Composer */}
             <form className="ai-chatbot-composer" onSubmit={handleSubmit}>
-              <div className="ai-chatbot-input-shell">
+              <div
+                className={`ai-chatbot-input-shell ${
+                  isListening ? 'ai-chatbot-input-shell-listening' : ''
+                }`}
+              >
                 <textarea
                   ref={textareaRef}
                   rows={1}
@@ -494,10 +883,34 @@ export default function AIChatbot() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  placeholder="Ask about Ravi's experience, skills, projects..."
+                  placeholder={
+                    isListening
+                      ? 'Listening... speak your question'
+                      : "Ask about Ravi's experience, skills, projects..."
+                  }
                   aria-label="Ask a question about Ravi"
                   disabled={isGenerating}
                 />
+                <button
+                  type="button"
+                  className={`ai-chatbot-mic-btn ${
+                    isListening ? 'ai-chatbot-mic-btn-listening' : ''
+                  } ${!isSttSupported ? 'ai-chatbot-mic-btn-unsupported' : ''}`}
+                  onClick={handleMicToggle}
+                  disabled={isGenerating}
+                  aria-pressed={isListening}
+                  aria-disabled={!isSttSupported}
+                  aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+                  title={
+                    !isSttSupported
+                      ? 'Voice input unavailable in this browser'
+                      : isListening
+                        ? 'Stop listening'
+                        : 'Speak your question (English)'
+                  }
+                >
+                  {isListening ? <MicOff size={15} /> : <Mic size={15} />}
+                </button>
                 <button
                   type="submit"
                   className="ai-chatbot-send-btn"
@@ -513,7 +926,7 @@ export default function AIChatbot() {
                   <kbd className="ai-chatbot-kbd">Enter</kbd> send &middot;{' '}
                   <kbd className="ai-chatbot-kbd">Shift+Enter</kbd> new line
                 </span>
-                <span>Powered by AI</span>
+                <span>{isSttSupported || isTtsSupported ? 'Voice + Text' : 'Powered by AI'}</span>
               </div>
             </form>
           </motion.section>
