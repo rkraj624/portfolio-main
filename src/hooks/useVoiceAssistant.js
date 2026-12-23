@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { cleanTextForSpeech } from '../utils/cleanTextForSpeech.js';
+
+export { cleanTextForSpeech };
 
 const AUTO_SPEAK_STORAGE_KEY = 'ai_chatbot_auto_speak';
 const VOICE_URI_STORAGE_KEY = 'ai_chatbot_voice_uri';
@@ -138,23 +141,6 @@ function splitIntoSpeechChunks(text, maxChunkLength = 210) {
   }
 
   return merged;
-}
-
-export function cleanTextForSpeech(rawText = '') {
-  return rawText
-    .replace(/```[\s\S]*?```/g, ' ') // Skip fenced code blocks
-    .replace(/`([^`]+)`/g, '$1') // Unwrap inline code
-    .replace(/\*\*([^*]+)\*\*/g, '$1') // Unwrap bold markdown
-    .replace(/\*([^*]+)\*/g, '$1') // Unwrap italic markdown
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1') // Keep link label only
-    .replace(/https?:\/\/\S+/g, '') // Drop raw URLs
-    .replace(/^\s*[-*•]\s+/gm, '') // Remove bullet prefixes
-    .replace(/^\s*#{1,6}\s+/gm, '') // Remove heading hashes
-    .replace(/\s*[•·—–]\s*/g, ', ') // Natural breathing pause for dashes/bullets
-    .replace(/\n+/g, '. ') // Natural pauses between lines
-    .replace(/\.(\s*\.)+/g, '.')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
 }
 
 function mapRecognitionError(errorCode) {
