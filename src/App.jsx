@@ -12,6 +12,7 @@ import AdminDashboard from './admin/AdminDashboard';
 import TechBackground from './components/TechBackground';
 import TechLoader from './components/TechLoader';
 import AudioIntroduction from './components/AudioIntroduction';
+import AIChatbot from './components/AIChatbot';
 import ContactFeedbackSection from './components/ContactFeedbackSection';
 import ThemeSwitcher, { THEMES, generateCustomTheme } from './components/ThemeSwitcher';
 
@@ -169,6 +170,9 @@ export default function App() {
 
         {/* Floating Audio Introduction Player */}
         <AudioIntroduction personal={personal} />
+
+        {/* Floating AI Candidate Assistant Chatbot */}
+        <AIChatbot />
 
         <Footer personal={personal} />
       </motion.div>
